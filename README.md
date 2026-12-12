@@ -16,8 +16,8 @@ python -B tools/verify.py .cache/build
 python -B tools/ipad/update.py .cache/build/iPlay3-armv7.deb
 ```
 
-3. После подтверждения передачи в MTerminal на iPad выполнить `su root -c 'dpkg -i /var/root/iplay3-update.deb' && uicache`. Ввести пароль только на планшете. Открыть iPlay3 с домашнего экрана.
-4. Для сверки установленного пакета повторить команду `update.py`. Она сравнит файлы приложения и состояние dpkg. Службы iFrame3 не используются.
+3. Если на iPad настроена очередь установки через dpkg, передать ей проверенный DEB. Для ручной установки из MTerminal выполнить `su root -c 'dpkg -i /var/root/iplay3-update.deb'`. Пакет обновляет список значков через `uicache` от имени `mobile`. Отдельная команда для этого не нужна.
+4. Для сверки установленного пакета повторить команду `update.py`. Она сравнит файлы приложения и состояние dpkg.
 
 ## План
 
