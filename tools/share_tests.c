@@ -1,0 +1,96 @@
+#include "MusicShare.h"
+#include <assert.h>
+#include <fcntl.h>
+#include <string.h>
+#include <time.h>
+#include <smb2/smb2.h>
+#include <smb2/libsmb2.h>
+
+static struct smb2_context *ctx;
+static int destroys, closed, delivered, indexInDir, failure, bytes;
+static char handles[3];
+struct smb2_context *smb2_init_context(void) { return (struct smb2_context *)&handles[0]; }
+void smb2_destroy_context(struct smb2_context *s) { assert(s); destroys++; }
+void smb2_set_timeout(struct smb2_context *s, int seconds) { assert(s && seconds > 0 && seconds <= 10); }
+void smb2_set_version(struct smb2_context *s, enum smb2_negotiate_version v) { assert(s && v == SMB2_VERSION_ANY); }
+void smb2_set_user(struct smb2_context *s, const char *v) { assert(s && !strcmp(v, "ALICE")); }
+void smb2_set_password(struct smb2_context *s, const char *v) { assert(s && !strcmp(v, "example")); }
+void smb2_set_domain(struct smb2_context *s, const char *v) { assert(s && !strcmp(v, "HOME")); }
+int smb2_connect_share(struct smb2_context *s, const char *host, const char *share, const char *user) {
+    assert(s && !strcmp(host, "nas:1445") && !strcmp(share, "My Music") && !strcmp(user, "ALICE"));
+    return failure == 1 ? -1 : 0;
+}
+struct smb2dir *smb2_opendir(struct smb2_context *s, const char *path) {
+    assert(s && !strcmp(path, "Jazz"));
+    indexInDir = 0;
+    return failure == 2 ? NULL : (struct smb2dir *)&handles[1];
+}
+struct smb2dirent *smb2_readdir(struct smb2_context *s, struct smb2dir *d) {
+    static struct smb2dirent e;
+    const char *names[] = {".", "..", "Live", "Track.FLaC", "x.mp3", "../bad.flac", "x\\bad.flac", "link.flac", NULL};
+    assert(s && d);
+    e.name = names[indexInDir++];
+    e.st.smb2_type = indexInDir <= 3 ? SMB2_TYPE_DIRECTORY : indexInDir == 8 ? SMB2_TYPE_LINK : SMB2_TYPE_FILE;
+    e.st.smb2_size = 5000000000ULL;
+    return e.name ? &e : NULL;
+}
+void smb2_closedir(struct smb2_context *s, struct smb2dir *d) { assert(s && d); closed++; }
+static void visit(void *p, const char *name, bool dir, uint64_t size) {
+    assert(p == &delivered && size == 5000000000ULL);
+    assert(dir ? !strcmp(name, "Live") : !strcmp(name, "Track.FLaC"));
+    delivered++;
+}
+struct smb2fh *smb2_open(struct smb2_context *s, const char *name, int flags) {
+    assert(s && flags == O_RDONLY && !strcmp(name, "Jazz/Track.FLaC"));
+    bytes = 0;
+    return (struct smb2fh *)&handles[2];
+}
+uint32_t smb2_get_max_read_size(struct smb2_context *s) { assert(s); return 11; }
+int smb2_pread(struct smb2_context *s, struct smb2fh *f, uint8_t *b, uint32_t n, uint64_t offset) {
+    uint8_t data[42] = {'f','L','a','C',0x80,0,0,34};
+    assert(s && f && n && n <= 11 && offset == (unsigned)bytes && offset+n <= sizeof(data));
+    if (failure == 3 && bytes) return 0;
+    if (failure == 4) return -1;
+    if (failure == 5) data[0] = 0;
+    data[18]=0x17; data[19]=0x70; data[20]=failure == 6 ? 0x0b : 0x03; data[21]=0x70;
+    if (n > 7) n = 7;
+    memcpy(b, data + bytes, n);
+    bytes += (int)n;
+    return (int)n;
+}
+int smb2_close(struct smb2_context *s, struct smb2fh *f) { assert(s && f); closed++; return 0; }
+
+int main(void) {
+    IPAddress a;
+    char url[] = "smb://nas:1445/My Music/Jazz/";
+    char unc[] = "\\\\host\\Музыка";
+    assert(IPParse(unc, &a) && !strcmp(a.share, "Музыка") && !*a.path);
+    const char *invalid[] = {"", "host", "/Music", "x//y", "smb://user:secret@host/Music",
+        "host/Music/../x", "host:0/share", "host:65536/share", "host/./abc", "http://host/x", NULL};
+    for (int i = 0; invalid[i]; i++) {
+        char bad[80];
+        size_t length = strlen(invalid[i]) + 1;
+        assert(length <= sizeof bad);
+        memcpy(bad, invalid[i], length);
+        assert(!IPParse(bad, &a));
+    }
+    assert(IPParse(url, &a) && !strcmp(a.path, "Jazz"));
+    failure = 1;
+    assert(!IPConnect(&a,"ALICE","HOME","example") && destroys == 1);
+    failure = 0;
+    ctx = IPConnect(&a,"ALICE","HOME","example");
+    assert(ctx && IPList(ctx, a.path, visit, &delivered) && delivered == 2 && closed == 1);
+    failure = 2;
+    assert(!IPList(ctx, a.path, visit, &delivered) && closed == 1);
+    IPStreamInfo info;
+    for (failure = 3; failure <= 6; failure++) {
+        IPFileStatus status = IPInspect(ctx, "Jazz/Track.FLaC", &info);
+        assert(status == (failure == 6 ? IPMultichannel : failure == 5 ? IPInvalid : IPReadFailed));
+    }
+    failure = 0;
+    assert(IPInspect(ctx, "Jazz/Track.FLaC", &info) == IPReadable);
+    assert(bytes == 42 && closed == 6 && info.rate == 96000 && info.bits == 24 && info.channels == 2);
+    IPDisconnect(ctx);
+    assert(destroys == 2);
+    return 0;
+}

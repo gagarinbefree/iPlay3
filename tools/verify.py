@@ -6,13 +6,13 @@ import sys
 import zipfile
 
 
-def verify_binary(binary):
-    """Require a 32-bit ARMv7 executable targeting iOS 9.0."""
+def verify_binary(binary, kind=2):
+    """Require a 32-bit ARMv7 Mach-O of the requested type targeting iOS 9.0."""
     if len(binary) < 28:
         raise ValueError("Truncated Mach-O header")
-    magic, cpu, subtype, kind, count, size, _ = struct.unpack_from("<7I", binary)
-    if (magic, cpu, subtype & 0xffffff, kind) != (0xfeedface, 12, 9, 2):
-        raise ValueError("Expected ARMv7 executable")
+    magic, cpu, subtype, actual_kind, count, size, _ = struct.unpack_from("<7I", binary)
+    if (magic, cpu, subtype & 0xffffff, actual_kind) != (0xfeedface, 12, 9, kind):
+        raise ValueError("Unexpected ARMv7 Mach-O type")
     offset, end = 28, 28 + size
     versions = []
     if end > len(binary):
@@ -39,6 +39,11 @@ def verify(folder):
     if (info["MinimumOSVersion"], info["UIDeviceFamily"], info["CFBundleExecutable"]) != ("9.0", [2], "iPlay3"):
         raise ValueError("Unexpected iOS target")
     verify_binary(files[update.APP + "iPlay3"])
+    verify_binary(files[update.APP + "Frameworks/libsmb2.dylib"], kind=6)
+    if b"@executable_path/Frameworks/libsmb2.dylib" not in files[update.APP + "iPlay3"]:
+        raise ValueError("Missing SMB dependency")
+    if b"LESSER GENERAL PUBLIC LICENSE" not in files[update.APP + "libsmb2-license.txt"]:
+        raise ValueError("Missing SMB license")
     for name, width, height in (("PlayIcon", 76, 76), ("PlayLaunch-Landscape", 1024, 768)):
         for scale, suffix in ((1, ""), (2, "@2x")):
             png = files[update.APP + name + suffix + ".png"]

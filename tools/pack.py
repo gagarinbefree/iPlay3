@@ -19,7 +19,8 @@ def archive(entries):
                 info.mode = 0o755
                 tar.addfile(info)
             else:
-                info.mode = 0o755 if name in ("Applications/iPlay3.app/iPlay3", "postinst") else 0o644
+                info.mode = 0o755 if name in ("Applications/iPlay3.app/iPlay3", "postinst",
+                                              "Applications/iPlay3.app/Frameworks/libsmb2.dylib") else 0o644
                 info.size = len(payload)
                 tar.addfile(info, io.BytesIO(payload))
     return gzip.compress(stream.getvalue(), mtime=0)

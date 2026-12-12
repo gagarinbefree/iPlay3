@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import "AudioDeviceManager.h"
+#import "LibraryController.h"
 
 static UIColor *color(unsigned rgb) {
     return [UIColor colorWithRed:((rgb >> 16) & 255)/255.0 green:((rgb >> 8) & 255)/255.0
@@ -69,6 +70,10 @@ static NSString *kHz(double rate) {
     [self label:@"iPlay3" frame:CGRectMake(48, 19, 134, 53) size:33 weight:UIFontWeightBold tint:0xffb24b];
     [self label:@"ДИАГНОСТИКА ВЫХОДА" frame:CGRectMake(182, 30, 360, 36)
            size:15 weight:UIFontWeightSemibold tint:0xabb8c6];
+    UIButton *library = [self button:CGRectMake(533, 22, 198, 48) action:@selector(openLibrary)];
+    library.backgroundColor = color(0xffb24b);
+    [library setTitleColor:color(0x151719) forState:UIControlStateNormal];
+    [library setTitle:@"Музыка по SMB" forState:UIControlStateNormal];
     _rescan = [self button:CGRectMake(746, 22, 230, 48) action:@selector(rescan)];
     _rescan.backgroundColor = color(0x252c34);
     [_rescan setTitleColor:color(0xffbd62) forState:UIControlStateNormal];
@@ -182,6 +187,13 @@ static NSString *kHz(double rate) {
     _foreground = YES;
     _interrupted = NO;
     [self inspect:NO];
+}
+
+- (void)openLibrary {
+    [self stop];
+    LibraryController *browser = [LibraryController new];
+    browser.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:browser animated:YES completion:nil];
 }
 
 - (void)rescan { [self inspect:YES]; }

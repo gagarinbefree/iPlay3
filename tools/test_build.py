@@ -17,7 +17,7 @@ class BundleTests(unittest.TestCase):
         info = plistlib.loads((ROOT / "ios/Info.plist").read_bytes())
         self.assertEqual(info["CFBundleIdentifier"], "io.github.gagarinbefree.iplay3")
         self.assertEqual(info["CFBundleExecutable"], "iPlay3")
-        self.assertEqual(info["CFBundleShortVersionString"], "0.2.0")
+        self.assertEqual(info["CFBundleShortVersionString"], "0.3.0")
         self.assertEqual(info["UIDeviceFamily"], [2])
         self.assertEqual(info["MinimumOSVersion"], "9.0")
         self.assertEqual(set(info["UISupportedInterfaceOrientations"]),
@@ -28,6 +28,11 @@ class BundleTests(unittest.TestCase):
         def executable(cpu=12, version=0x90000):
             return struct.pack("<11I", 0xfeedface, cpu, 9, 2, 1, 16, 0, 0x25, 16, version, 0xa0300)
         verify.verify_binary(executable())
+        dylib = bytearray(executable())
+        struct.pack_into("<I", dylib, 12, 6)
+        verify.verify_binary(dylib, kind=6)
+        with self.assertRaises(ValueError):
+            verify.verify_binary(executable(), kind=6)
         for data in (executable(7), executable(version=0xa0000), executable()[:-1], b""):
             with self.assertRaises(ValueError):
                 verify.verify_binary(data)

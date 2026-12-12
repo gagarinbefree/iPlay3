@@ -16,7 +16,8 @@ ALLOWED_POSTINST = b'#!/bin/sh\nif [ "$1" = configure ]; then\n    exec /bin/su 
 APP = "Applications/iPlay3.app/"
 APP_FILES = {APP + name for name in (
     "iPlay3", "Info.plist", "_CodeSignature/CodeResources",
-    "check-44100.wav", "check-48000.wav", "Record.png"
+    "check-44100.wav", "check-48000.wav", "Record.png",
+    "Frameworks/libsmb2.dylib", "libsmb2-license.txt"
 )}
 APP_FILES.update(APP + name + suffix + ".png"
                  for name in ("PlayIcon", "PlayLaunch-Landscape") for suffix in ("", "@2x"))
@@ -52,13 +53,13 @@ def contents(deb):
                 if entry.uid or entry.gid or entry.mode & 0o7022:
                     raise ValueError("Unexpected owner or mode: " + name)
                 if entry.isdir() and (name in ("", ".") or part == "data" and
-                        name in ("Applications", APP[:-1], APP + "_CodeSignature")):
+                        name in ("Applications", APP[:-1], APP + "_CodeSignature", APP + "Frameworks")):
                     continue
                 allowed = {"control", "postinst"} if part == "control" else APP_FILES
                 if (name not in allowed or name in files or not entry.isfile()
                         or entry.size > 8 * 1024 * 1024):
                     raise ValueError("Unexpected package entry: " + name)
-                if name == APP + "iPlay3" and not entry.mode & 0o111:
+                if name in (APP + "iPlay3", APP + "Frameworks/libsmb2.dylib") and entry.mode != 0o755:
                     raise ValueError("Not executable")
                 if name == "postinst" and (entry.mode != 0o755 or entry.size != len(ALLOWED_POSTINST)):
                     raise ValueError("Invalid postinst permissions or size")

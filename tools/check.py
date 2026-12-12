@@ -38,7 +38,8 @@ def verify(root):
         return
     launcher = os.environ.get("IPLAY3_INFER", r"D:\windows\Infer\infer.py")
     print("Infer: project sources", flush=True)
-    run(launcher, "--ios", "-I", "ios", *files)
+    headers = sorted(p.relative_to(root).as_posix() for p in (root / "vendor/smb2").glob("*.h"))
+    run(launcher, "--ios", "-I", "ios", "-I", "vendor", *files, *headers)
 
 
 def push_tips(lines):

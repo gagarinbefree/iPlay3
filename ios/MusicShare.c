@@ -1,0 +1,123 @@
+#include "MusicShare.h"
+#include <fcntl.h>
+#include <string.h>
+#include <time.h>
+#include <smb2/smb2.h>
+#include <smb2/libsmb2.h>
+
+static bool component(const char *s, size_t n) {
+    if (!n || (n == 1 && *s == '.') || (n == 2 && s[0] == '.' && s[1] == '.')) return false;
+    for (size_t i = 0; i < n; i++)
+        if ((unsigned char)s[i] < 32 || s[i] == '\\' || s[i] == '/' || s[i] == ':') return false;
+    return true;
+}
+
+static bool validPath(const char *path) {
+    if (!*path) return true;
+    for (;;) {
+        const char *end = strchr(path, '/');
+        if (!component(path, end ? (size_t)(end - path) : strlen(path))) return false;
+        if (!end) return true;
+        path = end + 1;
+    }
+}
+
+bool IPParse(char *s, IPAddress *a) {
+    if (!s || !a) return false;
+    for (char *p = s; *p; ++p) if (*p == '\\') *p = '/';
+    if (!strncmp(s, "smb://", 6)) s += 6;
+    else if (!strncmp(s, "//", 2)) s += 2;
+    char *share = strchr(s, '/');
+    if (!share || share == s) return false;
+    *share++ = 0;
+    char *port = strchr(s, ':');
+    if (port) {
+        if (port == s || !port[1]) return false;
+        unsigned number = 0;
+        for (char *p = port + 1; *p; ++p) {
+            if (*p < '0' || *p > '9') return false;
+            number = number * 10 + (unsigned)(*p - '0');
+            if (number > 65535) return false;
+        }
+        if (!number) return false;
+    }
+    for (char *p = s; *p && p != port; ++p)
+        if ((unsigned char)*p <= 32 || strchr("@?#%", *p)) return false;
+    size_t n = strlen(share);
+    if (n && share[n-1] == '/') share[--n] = 0;
+    char *path = strchr(share, '/');
+    if (path) *path++ = 0;
+    else path = share + n;
+    if (!component(share, strlen(share)) || !validPath(path)) return false;
+    *a = (IPAddress){s, share, path};
+    return true;
+}
+
+struct smb2_context *IPConnect(const IPAddress *a, const char *user,
+                               const char *domain, const char *password) {
+    struct smb2_context *s = smb2_init_context();
+    if (!s) return NULL;
+    smb2_set_timeout(s, 7);
+    smb2_set_version(s, SMB2_VERSION_ANY);
+    smb2_set_user(s, user);
+    smb2_set_domain(s, domain);
+    smb2_set_password(s, password);
+    if (smb2_connect_share(s, a->host, a->share, user) < 0) {
+        smb2_destroy_context(s);
+        return NULL;
+    }
+    return s;
+}
+
+void IPDisconnect(struct smb2_context *s) {
+    if (s) smb2_destroy_context(s);
+}
+
+static bool flac(const char *name, size_t n) {
+    if (n <= 5 || name[n-5] != '.') return false;
+    const char *suffix = name+n-4;
+    for (int i = 0; i < 4; i++)
+        if (suffix[i] != "flac"[i] && suffix[i] != "FLAC"[i]) return false;
+    return true;
+}
+
+bool IPList(struct smb2_context *s, const char *path, IPVisitor visit, void *data) {
+    if (!s || !validPath(path)) return false;
+    struct smb2dir *dir = smb2_opendir(s, path);
+    if (!dir) return false;
+    struct smb2dirent *entry;
+    while ((entry = smb2_readdir(s, dir))) {
+        const char *name = entry->name;
+        if (!name) continue;
+        size_t n = strlen(name);
+        if (!component(name, n)) continue;
+        bool folder = entry->st.smb2_type == SMB2_TYPE_DIRECTORY;
+        if (folder || (entry->st.smb2_type == SMB2_TYPE_FILE && flac(name, n)))
+            visit(data, name, folder, entry->st.smb2_size);
+    }
+    smb2_closedir(s, dir);
+    return true;
+}
+
+IPFileStatus IPInspect(struct smb2_context *s, const char *path, IPStreamInfo *info) {
+    if (!s || !validPath(path) || !flac(path, strlen(path))) return IPReadFailed;
+    struct smb2fh *fh = smb2_open(s, path, O_RDONLY);
+    if (!fh) return IPReadFailed;
+    uint8_t b[42];
+    uint32_t offset = 0, limit = smb2_get_max_read_size(s);
+    while (offset < sizeof b && limit) {
+        uint32_t count = (uint32_t)sizeof b - offset;
+        if (count > limit) count = limit;
+        int got = smb2_pread(s, fh, b + offset, count, offset);
+        if (got <= 0 || (unsigned)got > count) break;
+        offset += (uint32_t)got;
+    }
+    if (smb2_close(s, fh) < 0 || offset != sizeof b) return IPReadFailed;
+    if (memcmp(b, "fLaC", 4) || (b[4] & 127) || b[5] || b[6] || b[7] != 34) return IPInvalid;
+    // STREAMINFO packs sample rate, channels minus one and bit depth minus one into 28 bits.
+    info->rate = (b[18] << 12) | (b[19] << 4) | (b[20] >> 4);
+    info->channels = ((b[20] >> 1) & 7) + 1;
+    info->bits = (((b[20] & 1) << 4) | (b[21] >> 4)) + 1;
+    if (!info->rate || info->bits < 4) return IPInvalid;
+    return info->channels > 2 ? IPMultichannel : IPReadable;
+}
