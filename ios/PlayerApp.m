@@ -1,27 +1,37 @@
 #import <UIKit/UIKit.h>
-#import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
-
-/** The initial landscape console reports the active route, never an inferred DAC model. */
-@interface OutputController : UIViewController <AVAudioPlayerDelegate>
-- (void)activate;
-- (void)deactivate;
-@end
+#import "AudioDeviceManager.h"
 
 static UIColor *color(unsigned rgb) {
     return [UIColor colorWithRed:((rgb >> 16) & 255)/255.0 green:((rgb >> 8) & 255)/255.0
                            blue:(rgb & 255)/255.0 alpha:1];
 }
 
-@implementation OutputController {
-    UIImageView *_record;
-    UILabel *_device, *_rate, *_status, *_port;
-    UIButton *_button;
-    AVAudioPlayer *_player;
-    BOOL _active;
+static NSString *kHz(double rate) {
+    if (!(rate > 0)) return @"—";
+    NSString *value = [NSString stringWithFormat:@"%.3f", rate/1000];
+    while ([value hasSuffix:@"0"]) value = [value substringToIndex:value.length-1];
+    if ([value hasSuffix:@"."]) value = [value substringToIndex:value.length-1];
+    return [value stringByReplacingOccurrencesOfString:@"." withString:@","];
 }
 
-/** Use the fixed landscape point grid shared by both iPad 3 display scales. */
+/** Landscape console for the active audio route, session measurements and stereo test. */
+@interface OutputController : UIViewController <AVAudioPlayerDelegate>
+- (void)activate;
+- (void)deactivate;
+@end
+
+@implementation OutputController {
+    UIImageView *_record;
+    UILabel *_device, *_rate, *_status, *_port, *_date;
+    UILabel *_actual[IPCount], *_format[IPCount], *_result[IPCount];
+    UIButton *_button, *_rescan;
+    AVAudioPlayer *_player;
+    AudioDeviceManager *_manager;
+    NSString *_route;
+    BOOL _foreground, _interrupted, _active, _busy;
+}
+
 - (UILabel *)label:(NSString *)text frame:(CGRect)frame size:(CGFloat)size weight:(CGFloat)weight tint:(unsigned)tint {
     UILabel *label = [[UILabel alloc] initWithFrame:frame];
     label.text = text;
@@ -33,47 +43,83 @@ static UIColor *color(unsigned rgb) {
     return label;
 }
 
+- (void)line:(CGRect)frame {
+    UIView *rule = [[UIView alloc] initWithFrame:frame];
+    rule.backgroundColor = color(0x30363d);
+    [self.view addSubview:rule];
+}
+
+- (UIButton *)button:(CGRect)frame action:(SEL)action {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    button.frame = frame;
+    button.layer.cornerRadius = 10;
+    button.titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:button];
+    return button;
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
+    _manager = [AudioDeviceManager new];
     self.view.backgroundColor = color(0x11151a);
-    for (int y = 98; y <= 670; y += 572) {
-        UIView *line = [[UIView alloc] initWithFrame:CGRectMake(52, y, 920, 1)];
-        line.backgroundColor = color(0x30363d);
-        [self.view addSubview:line];
-    }
-    [self label:@"iPlay3" frame:CGRectMake(52, 21, 145, 54) size:34 weight:UIFontWeightBold tint:0xffb24b];
-    UILabel *title = [self label:@"ПРОВЕРКА АУДИОВЫХОДА" frame:CGRectMake(570, 30, 402, 38)
-                              size:14 weight:UIFontWeightSemibold tint:0xa3afbc];
-    title.textAlignment = NSTextAlignmentRight;
-    _record = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"Record.png"]];
-    _record.frame = CGRectMake(45, 157, 450, 450);
-    [self.view addSubview:_record];
+    [self line:CGRectMake(48, 91, 928, 1)];
+    [self line:CGRectMake(48, 678, 928, 1)];
+    [self line:CGRectMake(422, 125, 1, 520)];
+    [self label:@"iPlay3" frame:CGRectMake(48, 19, 134, 53) size:33 weight:UIFontWeightBold tint:0xffb24b];
+    [self label:@"ДИАГНОСТИКА ВЫХОДА" frame:CGRectMake(182, 30, 360, 36)
+           size:15 weight:UIFontWeightSemibold tint:0xabb8c6];
+    _rescan = [self button:CGRectMake(746, 22, 230, 48) action:@selector(rescan)];
+    _rescan.backgroundColor = color(0x252c34);
+    [_rescan setTitleColor:color(0xffbd62) forState:UIControlStateNormal];
+    [_rescan setTitleColor:color(0xa4aeb9) forState:UIControlStateDisabled];
 
-    _port = [self label:@"" frame:CGRectMake(544, 166, 428, 25) size:15 weight:UIFontWeightBold tint:0xffb24b];
-    _device = [self label:@"" frame:CGRectMake(542, 199, 430, 68) size:40 weight:UIFontWeightSemibold tint:0xf5f4ef];
-    [self label:@"Частота аудиосессии iOS" frame:CGRectMake(544, 290, 420, 28)
-           size:18 weight:UIFontWeightRegular tint:0xa3afbc];
-    _rate = [self label:@"—" frame:CGRectMake(541, 318, 431, 78) size:56 weight:UIFontWeightLight tint:0xf5f4ef];
-    _button = [UIButton buttonWithType:UIButtonTypeSystem];
-    _button.frame = CGRectMake(544, 436, 428, 68);
-    _button.layer.cornerRadius = 12;
-    _button.titleLabel.font = [UIFont systemFontOfSize:21 weight:UIFontWeightSemibold];
+    _record = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"Record.png"]];
+    _record.frame = CGRectMake(105, 120, 214, 214);
+    [self.view addSubview:_record];
+    _port = [self label:@"" frame:CGRectMake(36, 351, 352, 23) size:14 weight:UIFontWeightBold tint:0xffb24b];
+    _device = [self label:@"" frame:CGRectMake(32, 379, 360, 46) size:28 weight:UIFontWeightSemibold tint:0xf5f4ef];
+    _rate = [self label:@"—" frame:CGRectMake(36, 431, 352, 48) size:34 weight:UIFontWeightLight tint:0xf5f4ef];
+    _button = [self button:CGRectMake(48, 510, 328, 58) action:@selector(toggle)];
     [_button setTitleColor:color(0x151719) forState:UIControlStateNormal];
-    [_button addTarget:self action:@selector(toggle) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:_button];
-    [self label:@"Левый → правый     /     440 Гц     /     2 с" frame:CGRectMake(544, 514, 428, 36)
-           size:17 weight:UIFontWeightRegular tint:0xd4d9df];
-    [self label:@"Перед тестом уменьшите громкость." frame:CGRectMake(544, 551, 428, 34)
-           size:17 weight:UIFontWeightRegular tint:0xa3afbc];
-    _status = [self label:@"" frame:CGRectMake(52, 688, 700, 54) size:17 weight:UIFontWeightMedium tint:0xcdd6df];
+    UILabel *tone = [self label:@"Левый → правый   /   440 Гц   /   2 с" frame:CGRectMake(30, 580, 364, 28)
+                            size:16 weight:UIFontWeightRegular tint:0xc7d1dc];
+    UILabel *hint = [self label:@"Сначала уменьшите громкость" frame:CGRectMake(30, 612, 364, 24)
+                            size:15 weight:UIFontWeightRegular tint:0x9eacbb];
+    for (UILabel *label in @[_port, _device, _rate, tone, hint]) label.textAlignment = NSTextAlignmentCenter;
+
+    [self label:@"Частоты сессии iOS" frame:CGRectMake(466, 119, 510, 47)
+           size:30 weight:UIFontWeightSemibold tint:0xf5f4ef];
+    _date = [self label:@"" frame:CGRectMake(467, 169, 505, 26) size:15 weight:UIFontWeightRegular tint:0xaab7c4];
+    NSArray *headers = @[@"Запрос, кГц", @"Факт, кГц", @"Совпадение", @"PCM 24"];
+    CGFloat x[] = {468, 607, 731, 895};
+    for (unsigned i = 0; i < 4; i++) {
+        [self label:headers[i] frame:CGRectMake(x[i], 214, i == 3 ? 79 : 122, 25)
+               size:15 weight:UIFontWeightSemibold tint:0xb6c2cf];
+    }
+    for (unsigned i = 0; i < IPCount; i++) {
+        CGFloat y = 250 + 44*i;
+        [self line:CGRectMake(467, y, 506, 1)];
+        [self label:kHz(IPRates[i]) frame:CGRectMake(x[0], y, 120, 44)
+               size:20 weight:UIFontWeightMedium tint:0xf4f5f6];
+        _actual[i] = [self label:@"—" frame:CGRectMake(x[1], y, 116, 44) size:20 weight:UIFontWeightMedium tint:0xf4f5f6];
+        _result[i] = [self label:@"—" frame:CGRectMake(x[2], y, 151, 44) size:17 weight:UIFontWeightMedium tint:0xb6c2cf];
+        _format[i] = [self label:@"—" frame:CGRectMake(x[3], y, 81, 44) size:17 weight:UIFontWeightMedium tint:0xb6c2cf];
+    }
+    [self line:CGRectMake(467, 558, 506, 1)];
+    UILabel *explanation = [self label:@"PCM 24 показывает, принял ли Core Audio 24-битный PCM от приложения. Разрядность сигнала на ЦАП неизвестна."
+                                   frame:CGRectMake(467, 572, 508, 78) size:16 weight:UIFontWeightRegular tint:0xaab7c4];
+    explanation.numberOfLines = 3;
+    explanation.adjustsFontSizeToFitWidth = NO;
+    _status = [self label:@"" frame:CGRectMake(48, 693, 716, 54) size:17 weight:UIFontWeightMedium tint:0xcdd6df];
     NSDictionary *info = NSBundle.mainBundle.infoDictionary;
     NSString *version = [NSString stringWithFormat:@"v%@  ·  %@", info[@"CFBundleShortVersionString"], info[@"CFBundleVersion"]];
-    UILabel *build = [self label:version frame:CGRectMake(774, 688, 198, 54)
-                            size:15 weight:UIFontWeightMedium tint:0xa3afbc];
+    UILabel *build = [self label:version frame:CGRectMake(777, 693, 199, 54) size:15 weight:UIFontWeightMedium tint:0xa3afbc];
     build.textAlignment = NSTextAlignmentRight;
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(routeChanged:) name:AVAudioSessionRouteChangeNotification object:nil];
     [center addObserver:self selector:@selector(interrupted:) name:AVAudioSessionInterruptionNotification object:nil];
+    [center addObserver:self selector:@selector(mediaReset:) name:AVAudioSessionMediaServicesWereResetNotification object:nil];
 }
 
 - (void)refresh {
@@ -81,26 +127,74 @@ static UIColor *color(unsigned rgb) {
     AVAudioSessionPortDescription *output = session.currentRoute.outputs.firstObject;
     _device.text = output.portName ?: @"Нет подключения";
     _port.text = output.portType.uppercaseString ?: @"АУДИОВЫХОД";
-    _rate.text = _active && session.sampleRate > 0
-        ? [NSString stringWithFormat:@"%.0f Гц", session.sampleRate] : @"—";
-    _button.enabled = _active && output != nil;
+    _rate.text = !_busy && _active && session.sampleRate > 0
+        ? [NSString stringWithFormat:@"%@ кГц", kHz(session.sampleRate)] : @"—";
+    _button.enabled = !_busy && _active && output != nil && _foreground && !_interrupted;
     _button.backgroundColor = color(_button.enabled ? 0xffb24b : 0x818b94);
     [_button setTitle:_player ? @"Остановить" : @"Проверить стерео" forState:UIControlStateNormal];
-    UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
+    _rescan.enabled = _foreground && !_interrupted && !_busy;
+    [_rescan setTitle:_busy ? @"Измерение…" : @"Проверить частоты" forState:UIControlStateNormal];
 }
 
-/** Only record readiness after the foreground controller can read a real audio session. */
+- (void)showRows:(NSArray<NSDictionary *> *)rows {
+    for (unsigned i = 0; i < IPCount; i++) {
+        NSDictionary *row = i < rows.count ? rows[i] : nil;
+        BOOL match = [row[@"match"] boolValue];
+        double actual = [row[@"actual"] doubleValue];
+        _actual[i].text = kHz(actual);
+        _result[i].text = !row ? @"—" : match ? @"Да" : !(actual > 0) ? @"Ошибка" :
+                          [row[@"accepted"] boolValue] ? @"Нет" : @"Отклонено";
+        _result[i].textColor = color(match ? 0x81dfbb : row ? 0xffbd62 : 0x758494);
+        _format[i].text = !match ? @"—" : [row[@"pcm24"] boolValue] ? @"Да" : @"Нет";
+        _format[i].textColor = color(match ? 0xe1e6ed : 0x758494);
+    }
+}
+
+- (void)inspect:(BOOL)manual {
+    if (!_foreground || _interrupted) return;
+    _busy = YES;
+    _route = AudioDeviceManager.currentKey;
+    [self stop];
+    [self showRows:@[]];
+    _date.text = @"Проверка без звука";
+    _status.text = @"Определение аудиовыхода…";
+    [_manager inspect:manual update:^(NSArray *rows, BOOL busy, BOOL active, NSString *status, NSDate *date) {
+        self->_busy = busy;
+        self->_active = active;
+        self->_status.text = status;
+        [self showRows:rows];
+        if (!busy) {
+            self->_route = AudioDeviceManager.currentKey;
+            self->_date.text = date ? [@"Измерено  " stringByAppendingString:
+                [NSDateFormatter localizedStringFromDate:date dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterMediumStyle]]
+                : @"Нет сохранённого результата этой проверки";
+            NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/iplay3-start.plist"];
+            [@{@"version": NSBundle.mainBundle.infoDictionary[@"CFBundleVersion"], @"date": NSDate.date,
+               @"active": @(active), @"rate": @(AVAudioSession.sharedInstance.sampleRate), @"rows": rows,
+               @"port": AVAudioSession.sharedInstance.currentRoute.outputs.firstObject.portType ?: @""}
+                writeToFile:path atomically:YES];
+        }
+        [self refresh];
+    }];
+}
+
 - (void)activate {
-    AVAudioSession *session = AVAudioSession.sharedInstance;
-    NSError *error = nil;
-    _active = [session setCategory:AVAudioSessionCategoryPlayback error:&error] &&
-              [session setActive:YES error:&error];
-    _status.text = _active ? @"Готово к проверке" : error.localizedDescription;
-    [self refresh];
-    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/iplay3-start.plist"];
-    [@{@"version": NSBundle.mainBundle.infoDictionary[@"CFBundleVersion"],
-       @"date": NSDate.date, @"active": @(_active), @"rate": @(session.sampleRate)}
-        writeToFile:path atomically:YES];
+    _foreground = YES;
+    _interrupted = NO;
+    [self inspect:NO];
+}
+
+- (void)rescan { [self inspect:YES]; }
+
+- (void)mediaReset:(NSNotification *)note {
+    dispatch_async(dispatch_get_main_queue(), ^{ [self inspect:YES]; });
+}
+
+- (void)deactivate {
+    _foreground = NO;
+    _active = NO;
+    [_manager suspend];
+    [self stop];
 }
 
 - (void)stop {
@@ -111,17 +205,19 @@ static UIColor *color(unsigned rgb) {
     [self refresh];
 }
 
-- (void)deactivate {
-    _active = NO;
-    [self stop];
-    [AVAudioSession.sharedInstance setActive:NO error:nil];
-}
-
-/** Notifications can arrive off the main queue. Never continue a tone on a new route. */
+/** Rate switches can themselves emit notifications. Ignore those on the same endpoint. */
 - (void)routeChanged:(NSNotification *)note {
+    NSUInteger reason = [note.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self->_player) self->_status.text = @"Выход изменился. Тест остановлен.";
-        [self stop];
+        if (!self->_foreground || self->_interrupted) return;
+        NSString *key = AudioDeviceManager.currentKey;
+        BOOL replaced = reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable ||
+                        reason == AVAudioSessionRouteChangeReasonNewDeviceAvailable;
+        if (replaced || (key && ![key isEqual:self->_route]) || (!key && !self->_busy && self->_route)) {
+            [self inspect:replaced];
+        } else if (!self->_busy) {
+            [self refresh];
+        }
     });
 }
 
@@ -129,10 +225,12 @@ static UIColor *color(unsigned rgb) {
     NSUInteger type = [note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
     dispatch_async(dispatch_get_main_queue(), ^{
         if (type == AVAudioSessionInterruptionTypeBegan) {
+            self->_interrupted = YES;
             self->_active = NO;
             self->_status.text = @"Аудиосессия прервана";
+            [self->_manager suspend];
             [self stop];
-        } else if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+        } else if (self->_foreground) {
             [self activate];
         }
     });

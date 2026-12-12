@@ -19,6 +19,7 @@ jobs:
           python-version: '3.12'
       - name: Test package validation, stereo PCM and check ordering
         run: |
+          python3 -B -m unittest discover -s tools -p test_rates.py -v
           python3 -B -m unittest discover -s tools -p test_build.py -v
           python3 -B -m unittest discover -s tools -p test_pack.py -v
           python3 -B -m unittest discover -s tools -p test_check.py -v
