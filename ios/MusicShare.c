@@ -1,6 +1,7 @@
 #include "MusicShare.h"
 #include <fcntl.h>
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <smb2/smb2.h>
@@ -124,20 +125,53 @@ bool IPList(struct smb2_context *s, const char *path, IPVisitor visit, void *dat
     return true;
 }
 
-IPFileStatus IPInspect(struct smb2_context *s, const char *path, IPStreamInfo *info) {
-    if (!s || !validPath(path) || !flac(path, strlen(path))) return IPReadFailed;
-    struct smb2fh *fh = smb2_open(s, path, O_RDONLY);
-    if (!fh) return IPReadFailed;
-    uint8_t b[42];
-    uint32_t offset = 0, limit = smb2_get_max_read_size(s);
-    while (offset < sizeof b && limit) {
-        uint32_t count = (uint32_t)sizeof b - offset;
-        if (count > limit) count = limit;
-        int got = smb2_pread(s, fh, b + offset, count, offset);
-        if (got <= 0 || (unsigned)got > count) break;
-        offset += (uint32_t)got;
+struct IPFile {
+    struct smb2_context *session;
+    struct smb2fh *handle;
+    uint64_t offset;
+    uint32_t limit;
+};
+
+IPFile *IPOpenFile(struct smb2_context *s, const char *path) {
+    if (!s || !validPath(path) || !flac(path, strlen(path))) return NULL;
+    IPFile *f = calloc(1, sizeof *f);
+    if (!f) return NULL;
+    f->session = s;
+    f->limit = smb2_get_max_read_size(s);
+    if (!f->limit || !(f->handle = smb2_open(s, path, O_RDONLY))) {
+        free(f);
+        return NULL;
     }
-    if (smb2_close(s, fh) < 0 || offset != sizeof b) return IPReadFailed;
+    return f;
+}
+
+int IPReadFile(void *context, uint8_t *bytes, unsigned capacity) {
+    IPFile *f = context;
+    unsigned n = capacity < f->limit ? capacity : f->limit;
+    int got = smb2_pread(f->session, f->handle, bytes, n, f->offset);
+    if (got < 0 || (unsigned)got > n) return -1;
+    f->offset += (unsigned)got;
+    return got;
+}
+
+int IPCloseFile(IPFile *f) {
+    if (!f) return 0;
+    int result = smb2_close(f->session, f->handle);
+    free(f);
+    return result;
+}
+
+IPFileStatus IPInspect(struct smb2_context *s, const char *path, IPStreamInfo *info) {
+    IPFile *f = IPOpenFile(s, path);
+    if (!f) return IPReadFailed;
+    uint8_t b[42];
+    unsigned offset = 0;
+    while (offset < sizeof b) {
+        int got = IPReadFile(f, b + offset, sizeof b - offset);
+        if (got <= 0) break;
+        offset += (unsigned)got;
+    }
+    if (IPCloseFile(f) < 0 || offset != sizeof b) return IPReadFailed;
     if (memcmp(b, "fLaC", 4) || (b[4] & 127) || b[5] || b[6] || b[7] != 34) return IPInvalid;
     // STREAMINFO packs sample rate, channels minus one and bit depth minus one into 28 bits.
     info->rate = (b[18] << 12) | (b[19] << 4) | (b[20] >> 4);

@@ -1,4 +1,6 @@
 #import "LibraryController.h"
+#import "StreamPlayer.h"
+#import <AVFoundation/AVFoundation.h>
 #include "MusicShare.h"
 #include <string.h>
 
@@ -22,7 +24,10 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
     UITableView *_table;
     UISegmentedControl *_protocolMode;
     IPConnection _report;
-    UIButton *_connect, *_up, *_refresh;
+    UIButton *_connect, *_up, *_refresh, *_play, *_pause, *_stop;
+    UILabel *_now;
+    NSString *_selected;
+    StreamPlayer *_player;
     NSArray *_items;
     NSString *_root, *_folder;
     dispatch_queue_t _worker;
@@ -109,9 +114,18 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
     _status = [self label:_protocolMode.selectedSegmentIndex == 0 ? @"Профиль загружен. Нажмите «Подключиться»." : @"Введите адрес и нажмите «Подключиться»." frame:CGRectMake(40, 419, 326, 91)
                      size:17 color:0xdde3e9];
     _status.numberOfLines = 4;
-    UILabel *hint = [self label:@"Только чтение\n\nВыберите FLAC для проверки формата. Воспроизведение пока недоступно."
-                          frame:CGRectMake(40, 566, 320, 158) size:16 color:0xaab7c4];
-    hint.numberOfLines = 7;
+    _now = [self label:@"Выберите FLAC для воспроизведения"
+                 frame:CGRectMake(40, 581, 326, 66) size:17 color:0xdde3e9];
+    _now.numberOfLines = 2;
+    _play = [self button:@"▶  Пуск" frame:CGRectMake(40, 662, 112, 58) action:@selector(play)];
+    _pause = [self button:@"Пауза" frame:CGRectMake(161, 662, 98, 58) action:@selector(pause)];
+    _stop = [self button:@"Стоп" frame:CGRectMake(268, 662, 98, 58) action:@selector(stop)];
+    [_play setTitleColor:tint(0x14191f) forState:UIControlStateNormal];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    for (NSString *name in @[UIApplicationWillResignActiveNotification, AVAudioSessionInterruptionNotification,
+                              AVAudioSessionMediaServicesWereResetNotification, AVAudioSessionRouteChangeNotification]) {
+        [center addObserver:self selector:@selector(audioChanged:) name:name object:nil];
+    }
     _up = [self button:@"↑  Вверх" frame:CGRectMake(412, 22, 108, 46) action:@selector(up)];
     _refresh = [self button:@"Обновить" frame:CGRectMake(532, 22, 126, 46) action:@selector(refresh)];
     _path = [self label:@"Папки и FLAC" frame:CGRectMake(414, 91, 570, 34) size:22 color:0xf4f6f8];
@@ -140,14 +154,61 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
 
 - (void)setBusy:(BOOL)busy {
     _busy = busy;
+    _play.enabled = !busy && _selected.length && (!_player || _pause.selected);
+    _play.backgroundColor = tint(_play.enabled ? 0xffb24b : 0x303942);
+    _pause.enabled = _player && !_pause.selected;
+    _stop.enabled = _player != nil;
+    busy = busy || _player != nil;
     _protocolMode.enabled = _address.enabled = _login.enabled = _password.enabled = !busy && !_connected;
     _connect.enabled = !busy;
     _table.userInteractionEnabled = _refresh.enabled = !busy && _connected;
     _up.enabled = !busy && _connected && ![_folder isEqualToString:_root];
     _connect.backgroundColor = tint(busy ? 0x303942 : 0xffb24b);
-    [_connect setTitle:busy ? @"Подождите…" : _connected ? @"Отключиться" : @"Подключиться"
+    [_connect setTitle:_busy ? @"Подождите…" : _connected ? @"Отключиться" : @"Подключиться"
               forState:UIControlStateNormal];
 }
+
+- (void)audioChanged:(NSNotification *)note {
+    if ([note.name isEqual:AVAudioSessionRouteChangeNotification]) {
+        NSUInteger reason = [note.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
+        if (reason != AVAudioSessionRouteChangeReasonOldDeviceUnavailable &&
+            reason != AVAudioSessionRouteChangeReasonNewDeviceAvailable) return;
+    }
+    if (NSThread.isMainThread) [self stop];
+    else dispatch_async(dispatch_get_main_queue(), ^{ [self stop]; });
+}
+
+- (void)play {
+    if (_busy || !_selected || !_connected) return;
+    _pause.selected = NO;
+    if (_player) {
+        [_player setPaused:NO];
+        [self setBusy:NO];
+        return;
+    }
+    _now.text = @"Загрузка…";
+    _player = [StreamPlayer new];
+    [self setBusy:NO];
+    __weak LibraryController *owner = self;
+    [_player play:_selected session:_session queue:_worker update:^(NSString *message, BOOL finished) {
+        LibraryController *controller = owner;
+        if (!controller) return;
+        controller->_now.text = message;
+        if (finished) {
+            controller->_player = nil;
+            controller->_pause.selected = NO;
+            [controller setBusy:NO];
+        }
+    }];
+}
+
+- (void)pause {
+    _pause.selected = YES;
+    [_player setPaused:YES];
+    [self setBusy:NO];
+}
+
+- (void)stop { [_player stop]; }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
     if (field == _password) [self connect];
@@ -156,6 +217,7 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
 }
 
 - (void)close {
+    [self stop];
     _closed = YES;
     _password.text = @"";
     [self dismissViewControllerAnimated:YES completion:nil];
@@ -196,12 +258,14 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
 }
 
 - (void)connect {
-    if (_busy) return;
+    if (_busy || _player) return;
     [self.view endEditing:YES];
     if (_connected) {
         dispatch_async(_worker, ^{ IPDisconnect(self->_session); self->_session = NULL; });
         _connected = NO;
         _items = nil;
+        _selected = nil;
+        _now.text = @"Выберите FLAC для воспроизведения";
         _folder = _root = nil;
         [_table reloadData];
         _track.text = _detail.text = _count.text = @"";
@@ -266,6 +330,8 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
 }
 
 - (void)loadFolder:(NSString *)path {
+    _selected = nil;
+    _now.text = @"Выберите FLAC для воспроизведения";
     [self setBusy:YES];
     _status.text = @"Чтение папки…";
     _track.text = _detail.text = @"";
@@ -323,7 +389,7 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
 }
 
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)index {
-    if (_busy || !_connected) return;
+    if (_busy || !_connected || _player) return;
     NSDictionary *item = _items[index.row];
     NSString *name = item[@"name"];
     NSString *path = _folder.length ? [NSString stringWithFormat:@"%@/%@", _folder, name] : name;
@@ -332,6 +398,8 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
         return;
     }
     [self setBusy:YES];
+    _selected = nil;
+    _now.text = @"Проверка файла…";
     _track.text = name;
     _detail.text = @"Чтение заголовка FLAC…";
     dispatch_async(_worker, ^{
@@ -349,6 +417,8 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self->_closed) return;
+            self->_selected = result == IPReadable ? path : nil;
+            self->_now.text = result == IPReadable ? @"Готово к воспроизведению" : @"Выберите другой FLAC";
             self->_detail.text = message;
             [self setBusy:NO];
         });

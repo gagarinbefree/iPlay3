@@ -17,6 +17,7 @@ class TransferTests(unittest.TestCase):
         self.assertIn(update.APP + "check-44100.wav", update.APP_FILES)
         self.assertIn(update.APP + "Frameworks/libsmb2.dylib", update.APP_FILES)
         self.assertIn(update.APP + "libsmb2-license.txt", update.APP_FILES)
+        self.assertIn(update.APP + "libFLAC-license.txt", update.APP_FILES)
         device = Mock()
         with unittest.mock.patch.object(update, "contents", return_value={"test": b"ok"}):
             device.read.return_value = None

@@ -25,7 +25,7 @@ class BundleTests(unittest.TestCase):
         info = plistlib.loads((ROOT / "ios/Info.plist").read_bytes())
         self.assertEqual(info["CFBundleIdentifier"], "io.github.gagarinbefree.iplay3")
         self.assertEqual(info["CFBundleExecutable"], "iPlay3")
-        self.assertEqual(info["CFBundleShortVersionString"], "0.3.1")
+        self.assertEqual(info["CFBundleShortVersionString"], "0.4.0")
         self.assertEqual(info["UIDeviceFamily"], [2])
         self.assertEqual(info["MinimumOSVersion"], "9.0")
         self.assertEqual(set(info["UISupportedInterfaceOrientations"]),

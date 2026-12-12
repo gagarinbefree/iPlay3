@@ -14,17 +14,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Fetch pinned libFLAC
+        uses: actions/checkout@v4
+        with:
+          repository: xiph/flac
+          ref: 1507800de4b70e21be71f38caa0d9079d0bc6e45
+          path: flac-source
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: sahlberg/libsmb2
           ref: b9444620ba7f26ed216a663bf2282a9427e36c36
           path: smb-source
           persist-credentials: false
-      - name: Install Samba and FLAC on the disposable runner
+      - name: Install Samba on the disposable runner
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends samba flac
-      - name: Verify authenticated read-only browsing and FLAC metadata
+          sudo apt-get install -y --no-install-recommends samba
+      - name: Verify full FLAC decoding via authenticated SMB 2 and 3
         run: bash tools/share_live.sh
   package:
     runs-on: macos-15-intel
@@ -33,11 +40,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Fetch pinned libFLAC
+        uses: actions/checkout@v4
+        with:
+          repository: xiph/flac
+          ref: 1507800de4b70e21be71f38caa0d9079d0bc6e45
+          path: flac-source
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Test package validation, stereo PCM and check ordering
+      - name: Test playback, conversion, package validation and check ordering
         run: |
+          python3 -B -m unittest discover -s tools -p test_playback.py -v
           python3 -B -m unittest discover -s tools -p test_share.py -v
           python3 -B -m unittest discover -s tools -p test_rates.py -v
           python3 -B -m unittest discover -s tools -p test_build.py -v

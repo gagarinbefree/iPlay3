@@ -114,6 +114,15 @@ int main(void) {
     failure = 0;
     assert(IPInspect(ctx, "Jazz/Track.FLaC", &info) == IPReadable);
     assert(bytes == 42 && closed == 6 && info.rate == 96000 && info.bits == 24 && info.channels == 2);
+    IPFile *stream = IPOpenFile(ctx, "Jazz/Track.FLaC");
+    assert(stream && !IPOpenFile(ctx, "../Track.FLaC") && !IPOpenFile(ctx, "cover.jpg"));
+    uint8_t chunk[16];
+    assert(IPReadFile(stream, chunk, 16)==7 && !memcmp(chunk, "fLaC", 4));
+    assert(IPReadFile(stream, chunk, 1)==1 && chunk[0]==34);
+    failure = 4;
+    assert(IPReadFile(stream, chunk, sizeof chunk)<0);
+    IPCloseFile(stream);
+    assert(closed==7);
     IPDisconnect(ctx);
     assert(destroys == 5);
     return 0;

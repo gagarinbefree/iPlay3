@@ -44,6 +44,8 @@ def verify(folder):
         raise ValueError("Missing SMB dependency")
     if b"LESSER GENERAL PUBLIC LICENSE" not in files[update.APP + "libsmb2-license.txt"]:
         raise ValueError("Missing SMB license")
+    if b"Xiph.Org Foundation" not in files[update.APP + "libFLAC-license.txt"]:
+        raise ValueError("Missing FLAC license")
     for name, width, height in (("PlayIcon", 76, 76), ("PlayLaunch-Landscape", 1024, 768)):
         for scale, suffix in ((1, ""), (2, "@2x")):
             png = files[update.APP + name + suffix + ".png"]

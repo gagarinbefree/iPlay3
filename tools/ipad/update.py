@@ -17,7 +17,7 @@ APP = "Applications/iPlay3.app/"
 APP_FILES = {APP + name for name in (
     "iPlay3", "Info.plist", "_CodeSignature/CodeResources",
     "check-44100.wav", "check-48000.wav", "Record.png",
-    "Frameworks/libsmb2.dylib", "libsmb2-license.txt"
+    "Frameworks/libsmb2.dylib", "libsmb2-license.txt", "libFLAC-license.txt"
 )}
 APP_FILES.update(APP + name + suffix + ".png"
                  for name in ("PlayIcon", "PlayLaunch-Landscape") for suffix in ("", "@2x"))

@@ -26,7 +26,7 @@ static NSString *kHz(double rate) {
     UIImageView *_record;
     UILabel *_device, *_rate, *_status, *_port, *_date;
     UILabel *_actual[IPCount], *_format[IPCount], *_result[IPCount];
-    UIButton *_button, *_rescan;
+    UIButton *_button, *_rescan, *_library;
     AVAudioPlayer *_player;
     AudioDeviceManager *_manager;
     NSString *_route;
@@ -70,10 +70,10 @@ static NSString *kHz(double rate) {
     [self label:@"iPlay3" frame:CGRectMake(48, 19, 134, 53) size:33 weight:UIFontWeightBold tint:0xffb24b];
     [self label:@"ДИАГНОСТИКА ВЫХОДА" frame:CGRectMake(182, 30, 360, 36)
            size:15 weight:UIFontWeightSemibold tint:0xabb8c6];
-    UIButton *library = [self button:CGRectMake(533, 22, 198, 48) action:@selector(openLibrary)];
-    library.backgroundColor = color(0xffb24b);
-    [library setTitleColor:color(0x151719) forState:UIControlStateNormal];
-    [library setTitle:@"Музыка по SMB" forState:UIControlStateNormal];
+    _library = [self button:CGRectMake(533, 22, 198, 48) action:@selector(openLibrary)];
+    _library.backgroundColor = color(0xffb24b);
+    [_library setTitleColor:color(0x151719) forState:UIControlStateNormal];
+    [_library setTitle:@"Музыка по SMB" forState:UIControlStateNormal];
     _rescan = [self button:CGRectMake(746, 22, 230, 48) action:@selector(rescan)];
     _rescan.backgroundColor = color(0x252c34);
     [_rescan setTitleColor:color(0xffbd62) forState:UIControlStateNormal];
@@ -137,6 +137,7 @@ static NSString *kHz(double rate) {
     _button.enabled = !_busy && _active && output != nil && _foreground && !_interrupted;
     _button.backgroundColor = color(_button.enabled ? 0xffb24b : 0x818b94);
     [_button setTitle:_player ? @"Остановить" : @"Проверить стерео" forState:UIControlStateNormal];
+    _library.enabled = !_busy && _foreground && !_interrupted;
     _rescan.enabled = _foreground && !_interrupted && !_busy;
     [_rescan setTitle:_busy ? @"Измерение…" : @"Проверить частоты" forState:UIControlStateNormal];
 }
@@ -156,7 +157,7 @@ static NSString *kHz(double rate) {
 }
 
 - (void)inspect:(BOOL)manual {
-    if (!_foreground || _interrupted) return;
+    if (!_foreground || _interrupted || self.presentedViewController) return;
     _busy = YES;
     _route = AudioDeviceManager.currentKey;
     [self stop];
@@ -189,7 +190,13 @@ static NSString *kHz(double rate) {
     [self inspect:NO];
 }
 
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (_foreground && !_busy) [self inspect:NO];
+}
+
 - (void)openLibrary {
+    if (_busy) return;
     [self stop];
     LibraryController *browser = [LibraryController new];
     browser.modalPresentationStyle = UIModalPresentationFullScreen;

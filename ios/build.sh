@@ -16,7 +16,7 @@ python3 tools/artwork.py "$app"
 python3 tools/tone.py "$app"
 
 # Match the ARMv7 SDK and classic linker used by iFrame3.
-for name in PlayerApp AudioDeviceManager LibraryController; do
+for name in PlayerApp AudioDeviceManager LibraryController StreamPlayer; do
     xcrun clang -target armv7-apple-ios9.0 -isysroot "$sdk" -fobjc-arc -fblocks -Os \
         -Werror=unguarded-availability -c "ios/$name.m" -o "$stage/$name.o"
 done
@@ -45,7 +45,14 @@ codesign --force --sign - --timestamp=none --digest-algorithm=sha1 "$dylib"
 codesign --verify "$dylib"
 cp "$lib/LICENCE-LGPL-2.1.txt" "$app/libsmb2-license.txt"
 "${cc[@]}" -c ios/MusicShare.c -o "$stage/MusicShare.o"
-"${ld[@]}" "$stage/MusicShare.o" "$stage/LibraryController.o" "$dylib" \
+mkdir -p "$stage/decoder"
+python3 tools/flac_build.py objects "$stage/decoder" "$sdk"
+cp flac-source/COPYING.Xiph "$app/libFLAC-license.txt"
+for name in Decode Convert Playback; do
+    "${cc[@]}" -Ivendor -O2 -DFLAC__NO_DLL -c "ios/$name.c" -o "$stage/$name.o"
+done
+"${ld[@]}" -dead_strip "$stage"/decoder/*.o "$stage/Decode.o" "$stage/Convert.o" "$stage/Playback.o" "$stage/StreamPlayer.o" \
+    "$stage/MusicShare.o" "$stage/LibraryController.o" "$dylib" \
     -o "$app/iPlay3" "$stage/PlayerApp.o" "$stage/AudioDeviceManager.o" -framework UIKit -framework Foundation \
     -framework AVFoundation -framework AudioToolbox -framework QuartzCore -framework CoreGraphics -lobjc -lSystem
 codesign --force --sign - --timestamp=none --digest-algorithm=sha1 "$app"
@@ -53,6 +60,6 @@ codesign --verify "$app"
 (cd "$stage" && /usr/bin/zip -qry iPlay3-armv7.ipa Payload)
 cp "$stage/iPlay3-armv7.ipa" "$out/"
 
-sed "s/^Version: .*/Version: 0.3.1-$build.$attempt/" ios/control > "$stage/control"
+sed "s/^Version: .*/Version: 0.4.0-$build.$attempt/" ios/control > "$stage/control"
 python3 tools/pack.py "$app" "$stage/control" "$out/iPlay3-armv7.deb"
 python3 tools/verify.py "$out"

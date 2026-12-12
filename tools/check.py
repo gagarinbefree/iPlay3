@@ -38,7 +38,7 @@ def verify(root):
         return
     launcher = os.environ.get("IPLAY3_INFER", r"D:\windows\Infer\infer.py")
     print("Infer: project sources", flush=True)
-    headers = sorted(p.relative_to(root).as_posix() for p in (root / "vendor/smb2").glob("*.h"))
+    headers = sorted(p.relative_to(root).as_posix() for p in (root / "vendor").rglob("*.h"))
     run(launcher, "--ios", "-I", "ios", "-I", "vendor", *files, *headers)
 
 

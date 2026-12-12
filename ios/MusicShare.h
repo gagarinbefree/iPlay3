@@ -27,6 +27,13 @@ struct smb2_context *IPConnect(const IPAddress *address, const char *user,
                                bool smb2Only, IPConnection *report);
 /** Enumerate only subdirectories and FLAC files. Copy names before returning from visit. */
 bool IPList(struct smb2_context *context, const char *path, IPVisitor visit, void *data);
+/** Sequential, read-only SMB file. Keep the session alive until IPCloseFile. */
+typedef struct IPFile IPFile;
+IPFile *IPOpenFile(struct smb2_context *session, const char *path);
+/** Return bytes received, zero on EOF or -1 on transport failure. */
+int IPReadFile(void *file, uint8_t *bytes, unsigned capacity);
+int IPCloseFile(IPFile *file);
+
 /** Inspect the first native FLAC metadata block with bounded read-only requests. */
 IPFileStatus IPInspect(struct smb2_context *context, const char *path, IPStreamInfo *info);
 /** Destroy the context, including any underlying socket. NULL is allowed. */

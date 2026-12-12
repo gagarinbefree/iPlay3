@@ -5,12 +5,13 @@ set -euo pipefail
 temp=$(mktemp -d "$RUNNER_TEMP/iplay3.XXXXXX")
 cmake -S smb-source -B "$temp/build" -DCMAKE_DISABLE_FIND_PACKAGE_LibKrb5=ON -DHAVE_LIBKRB5=OFF -DHAVE_GSSAPI_GSSAPI_H=OFF -DBUILD_SHARED_LIBS=ON
 cmake --build "$temp/build" --parallel 2
-cc -std=gnu11 -Iios -Ismb-source/include tools/share_live.c ios/MusicShare.c \
+mkdir -p "$temp/flac"
+python3 tools/flac_build.py objects "$temp/flac"
+cc -std=gnu11 -Iios -Ismb-source/include -Ivendor tools/share_live.c ios/MusicShare.c ios/Decode.c "$temp/flac/"*.o -lm \
    -L"$temp/build/lib" -Wl,-rpath,"$temp/build/lib" -lsmb2 -o "$temp/check"
 mkdir -p "$temp/music/Альбом" "$temp/private" "$temp/state" "$temp/cache" "$temp/run" "$temp/lock"
 printf 'ignore' > "$temp/music/README.txt"
-head -c 57600 /dev/zero | flac -s --force-raw-format --endian=little --sign=signed --channels=2 \
-    --bps=24 --sample-rate=96000 -o "$temp/music/Альбом/test.FLAC" -
+cp tools/fixtures/test-2.flac "$temp/music/Альбом/test.FLAC"
 cat > "$temp/test.conf" <<EOF
 [global]
   interfaces = 127.0.0.1
