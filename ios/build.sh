@@ -53,6 +53,6 @@ codesign --verify "$app"
 (cd "$stage" && /usr/bin/zip -qry iPlay3-armv7.ipa Payload)
 cp "$stage/iPlay3-armv7.ipa" "$out/"
 
-sed "s/^Version: .*/Version: 0.3.0-$build.$attempt/" ios/control > "$stage/control"
+sed "s/^Version: .*/Version: 0.3.1-$build.$attempt/" ios/control > "$stage/control"
 python3 tools/pack.py "$app" "$stage/control" "$out/iPlay3-armv7.deb"
 python3 tools/verify.py "$out"

@@ -20,6 +20,8 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
     UITextField *_address, *_login, *_password;
     UILabel *_status, *_path, *_count, *_track, *_detail;
     UITableView *_table;
+    UISegmentedControl *_protocolMode;
+    IPConnection _report;
     UIButton *_connect, *_up, *_refresh;
     NSArray *_items;
     NSString *_root, *_folder;
@@ -97,13 +99,18 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
         _login.text = preset[@"login"];
         [_address addTarget:self action:@selector(clearPresetLogin) forControlEvents:UIControlEventEditingChanged];
     }
+    _protocolMode = [[UISegmentedControl alloc] initWithItems:@[@"SMB 2", @"Авто · SMB 2 / 3"]];
+    _protocolMode.frame = CGRectMake(40, 516, 326, 42);
+    _protocolMode.tintColor = tint(0xffbd62);
+    _protocolMode.selectedSegmentIndex = endpoint.length && [_address.text isEqual:endpoint] ? 0 : 1;
+    [self.view addSubview:_protocolMode];
     _connect = [self button:@"Подключиться" frame:CGRectMake(40, 354, 326, 50) action:@selector(connect)];
     [_connect setTitleColor:tint(0x171b20) forState:UIControlStateNormal];
-    _status = [self label:@"Введите адрес и нажмите «Подключиться»." frame:CGRectMake(40, 419, 326, 91)
+    _status = [self label:_protocolMode.selectedSegmentIndex == 0 ? @"Профиль загружен. Нажмите «Подключиться»." : @"Введите адрес и нажмите «Подключиться»." frame:CGRectMake(40, 419, 326, 91)
                      size:17 color:0xdde3e9];
     _status.numberOfLines = 4;
-    UILabel *hint = [self label:@"SMB 2 / 3   ·   только чтение\n\nВыберите FLAC, чтобы проверить частоту, разрядность и каналы. Воспроизведение пока недоступно."
-                          frame:CGRectMake(40, 537, 320, 168) size:16 color:0xaab7c4];
+    UILabel *hint = [self label:@"Только чтение\n\nВыберите FLAC для проверки формата. Воспроизведение пока недоступно."
+                          frame:CGRectMake(40, 566, 320, 158) size:16 color:0xaab7c4];
     hint.numberOfLines = 7;
     _up = [self button:@"↑  Вверх" frame:CGRectMake(412, 22, 108, 46) action:@selector(up)];
     _refresh = [self button:@"Обновить" frame:CGRectMake(532, 22, 126, 46) action:@selector(refresh)];
@@ -126,13 +133,14 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
 }
 
 - (void)clearPresetLogin {
+    _protocolMode.selectedSegmentIndex = 1;
     _login.text = _password.text = @"";
     [_address removeTarget:self action:@selector(clearPresetLogin) forControlEvents:UIControlEventEditingChanged];
 }
 
 - (void)setBusy:(BOOL)busy {
     _busy = busy;
-    _address.enabled = _login.enabled = _password.enabled = !busy && !_connected;
+    _protocolMode.enabled = _address.enabled = _login.enabled = _password.enabled = !busy && !_connected;
     _connect.enabled = !busy;
     _table.userInteractionEnabled = _refresh.enabled = !busy && _connected;
     _up.enabled = !busy && _connected && ![_folder isEqualToString:_root];
@@ -151,6 +159,40 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
     _closed = YES;
     _password.text = @"";
     [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (NSString *)dialect {
+    switch (_report.dialect) {
+        case 0x0202: return @"SMB 2.0.2";
+        case 0x0210: return @"SMB 2.1";
+        case 0x0300: return @"SMB 3.0";
+        case 0x0302: return @"SMB 3.0.2";
+        case 0x0311: return @"SMB 3.1.1";
+        default: return @"SMB";
+    }
+}
+
+/** Keep the last attempt on the tablet. Never persist raw server messages or credentials. */
+- (void)record:(NSString *)stage {
+    NSString *file = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/iplay3-smb-result.plist"];
+    [@{@"stage": stage, @"date": NSDate.date, @"smb2Only": @(_protocolMode.selectedSegmentIndex == 0),
+       @"dialect": @(_report.dialect), @"code": @(_report.code), @"status": @(_report.status),
+       @"build": NSBundle.mainBundle.infoDictionary[@"CFBundleVersion"]} writeToFile:file atomically:YES];
+}
+
+- (NSString *)failureMessage {
+    NSString *reason;
+    switch (_report.reason) {
+        case IPLoginRejected: reason = @"Сервер отклонил вход. Проверьте домен, логин и пароль."; break;
+        case IPShareMissing: reason = @"Сервер не нашёл общую папку. Проверьте её имя."; break;
+        case IPForbidden: reason = @"Сервер отказал в доступе к ресурсу."; break;
+        case IPUnreachable: reason = @"Сервер недоступен. Проверьте Wi-Fi, адрес и порт."; break;
+        case IPProtocol: reason = @"Сервер не поддерживает выбранный режим SMB."; break;
+        default: reason = @"Сеанс не установлен. Проверьте сеть и режим SMB."; break;
+    }
+    NSString *code = _report.status ? [NSString stringWithFormat:@"0x%08X", (unsigned)_report.status]
+                                    : [NSString stringWithFormat:@"%d", _report.code];
+    return [NSString stringWithFormat:@"%@\n%@  ·  код %@", reason, [self dialect], code];
 }
 
 - (void)connect {
@@ -177,6 +219,10 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
         _status.text = @"Введите адрес без пароля, например smb://server/Music";
         return;
     }
+    // Copy the two address components before the mutable parse buffer goes out of scope.
+    NSString *host = [NSString stringWithUTF8String:parsed.host];
+    NSString *share = [NSString stringWithUTF8String:parsed.share];
+    BOOL smb2Only = _protocolMode.selectedSegmentIndex == 0;
     _root = [NSString stringWithUTF8String:parsed.path];
     _folder = _root;
     NSString *login = [_login.text stringByTrimmingCharactersInSet:spaces];
@@ -192,15 +238,17 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
     [self setBusy:YES];
     _status.text = @"Подключение к серверу…";
     dispatch_async(_worker, ^{
-        // The parsed UTF-8 fields borrow bytes from this captured data object.
-        __attribute__((objc_precise_lifetime)) NSData *storage = buffer;
-        (void)storage;
-        self->_session = IPConnect(&parsed, user.UTF8String, domain.UTF8String, password.UTF8String);
+        IPAddress address = { host.UTF8String, share.UTF8String, "" };
+        IPConnection report;
+        self->_session = IPConnect(&address, user.UTF8String, domain.UTF8String,
+                                   password.UTF8String, smb2Only, &report);
         BOOL ok = self->_session != NULL;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self->_closed) return;
+            self->_report = report;
+            [self record:ok ? @"connected" : @"connect-failed"];
             if (!ok) {
-                self->_status.text = @"Нет подключения. Проверьте сеть, адрес папки, логин и пароль.";
+                self->_status.text = [self failureMessage];
                 [self setBusy:NO];
                 return;
             }
@@ -236,10 +284,12 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
                 self->_path.text = path.length ? path : @"Корень общей папки";
                 self->_count.text = rows.count ? [NSString stringWithFormat:@"Папок и файлов: %lu", (unsigned long)rows.count]
                                               : @"Папок и FLAC здесь нет";
-                self->_status.text = @"Подключено";
+                self->_status.text = [NSString stringWithFormat:@"Подключено · %@", [self dialect]];
+                [self record:@"listed"];
                 [self->_table reloadData];
                 self->_table.contentOffset = CGPointZero;
             } else {
+                [self record:@"list-failed"];
                 if (!self->_folder) self->_folder = self->_root;
                 self->_status.text = @"Не удалось открыть папку. Проверьте путь и права доступа или подключитесь заново.";
             }

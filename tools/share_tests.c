@@ -1,6 +1,7 @@
 #include "MusicShare.h"
 #include <assert.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <string.h>
 #include <time.h>
 #include <smb2/smb2.h>
@@ -9,16 +10,24 @@
 static struct smb2_context *ctx;
 static int destroys, closed, delivered, indexInDir, failure, bytes;
 static char handles[3];
+static int connects;
+static enum smb2_negotiate_version requested;
+static uint32_t status;
+int smb2_get_nterror(struct smb2_context *s) { assert(s); return (int)status; }
+uint16_t smb2_get_dialect(struct smb2_context *s) {
+    assert(s); return requested == SMB2_VERSION_ANY2 ? 0x210 : 0x311;
+}
 struct smb2_context *smb2_init_context(void) { return (struct smb2_context *)&handles[0]; }
 void smb2_destroy_context(struct smb2_context *s) { assert(s); destroys++; }
 void smb2_set_timeout(struct smb2_context *s, int seconds) { assert(s && seconds > 0 && seconds <= 10); }
-void smb2_set_version(struct smb2_context *s, enum smb2_negotiate_version v) { assert(s && v == SMB2_VERSION_ANY); }
-void smb2_set_user(struct smb2_context *s, const char *v) { assert(s && !strcmp(v, "ALICE")); }
-void smb2_set_password(struct smb2_context *s, const char *v) { assert(s && !strcmp(v, "example")); }
+void smb2_set_version(struct smb2_context *s, enum smb2_negotiate_version v) { assert(s); requested = v; }
+void smb2_set_user(struct smb2_context *s, const char *v) { assert(s && !strcmp(v, "МУЗЫКА")); }
+void smb2_set_password(struct smb2_context *s, const char *v) { assert(s && !strcmp(v, "")); }
 void smb2_set_domain(struct smb2_context *s, const char *v) { assert(s && !strcmp(v, "HOME")); }
 int smb2_connect_share(struct smb2_context *s, const char *host, const char *share, const char *user) {
-    assert(s && !strcmp(host, "nas:1445") && !strcmp(share, "My Music") && !strcmp(user, "ALICE"));
-    return failure == 1 ? -1 : 0;
+    assert(s && !strcmp(host, "nas:1445") && !strcmp(share, "My Music") && !strcmp(user, "МУЗЫКА"));
+    connects++;
+    return failure == 1 ? -ECONNREFUSED : 0;
 }
 struct smb2dir *smb2_opendir(struct smb2_context *s, const char *path) {
     assert(s && !strcmp(path, "Jazz"));
@@ -75,10 +84,25 @@ int main(void) {
         assert(!IPParse(bad, &a));
     }
     assert(IPParse(url, &a) && !strcmp(a.path, "Jazz"));
+    IPConnection report;
     failure = 1;
-    assert(!IPConnect(&a,"ALICE","HOME","example") && destroys == 1);
+    status = SMB2_STATUS_LOGON_FAILURE;
+    assert(!IPConnect(&a,"МУЗЫКА","HOME","",false,&report));
+    assert(connects == 1 && destroys == 1 && requested == SMB2_VERSION_ANY);
+    assert(report.status == status && report.reason == IPLoginRejected && report.dialect == 0x311);
+    status = SMB2_STATUS_BAD_NETWORK_NAME;
+    assert(!IPConnect(&a,"МУЗЫКА","HOME","",true,&report));
+    assert(connects == 2 && destroys == 2 && requested == SMB2_VERSION_ANY2);
+    assert(report.reason == IPShareMissing && report.dialect == 0x210);
+    status = SMB2_STATUS_ACCESS_DENIED;
+    assert(!IPConnect(&a,"МУЗЫКА","HOME","",true,&report) && report.reason == IPForbidden);
+    status = 0;
+    assert(!IPConnect(&a,"МУЗЫКА","HOME","",true,&report));
+    assert(report.reason == IPUnreachable && report.code == -ECONNREFUSED);
     failure = 0;
-    ctx = IPConnect(&a,"ALICE","HOME","example");
+    ctx = IPConnect(&a,"МУЗЫКА","HOME","",true,&report);
+    assert(connects == 5 && requested == SMB2_VERSION_ANY2);
+    assert(report.code == 0 && report.status == 0 && report.reason == IPConnected);
     assert(ctx && IPList(ctx, a.path, visit, &delivered) && delivered == 2 && closed == 1);
     failure = 2;
     assert(!IPList(ctx, a.path, visit, &delivered) && closed == 1);
@@ -91,6 +115,6 @@ int main(void) {
     assert(IPInspect(ctx, "Jazz/Track.FLaC", &info) == IPReadable);
     assert(bytes == 42 && closed == 6 && info.rate == 96000 && info.bits == 24 && info.channels == 2);
     IPDisconnect(ctx);
-    assert(destroys == 2);
+    assert(destroys == 5);
     return 0;
 }

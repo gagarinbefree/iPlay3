@@ -1,5 +1,6 @@
 #include "MusicShare.h"
 #include <fcntl.h>
+#include <errno.h>
 #include <string.h>
 #include <time.h>
 #include <smb2/smb2.h>
@@ -53,19 +54,43 @@ bool IPParse(char *s, IPAddress *a) {
     return true;
 }
 
+static IPConnectionReason classify(int code, uint32_t status) {
+    switch (status) {
+        case SMB2_STATUS_LOGON_FAILURE:
+        case SMB2_STATUS_NO_SUCH_USER:
+        case SMB2_STATUS_WRONG_PASSWORD:
+        case SMB2_STATUS_ACCOUNT_LOCKED_OUT: return IPLoginRejected;
+        case SMB2_STATUS_BAD_NETWORK_NAME: return IPShareMissing;
+        case SMB2_STATUS_ACCESS_DENIED: return IPForbidden;
+        case SMB2_STATUS_NOT_SUPPORTED: return IPProtocol;
+    }
+    if (code == -ECONNREFUSED || code == -ETIMEDOUT || code == -EHOSTUNREACH ||
+        code == -ENETUNREACH || code == -ENETDOWN) return IPUnreachable;
+    if (code == -EACCES) return IPForbidden;
+    return IPUnknown;
+}
+
 struct smb2_context *IPConnect(const IPAddress *a, const char *user,
-                               const char *domain, const char *password) {
+                               const char *domain, const char *password,
+                               bool smb2Only, IPConnection *report) {
+    *report = (IPConnection){.code = -ENOMEM, .reason = IPUnknown};
     struct smb2_context *s = smb2_init_context();
     if (!s) return NULL;
     smb2_set_timeout(s, 7);
-    smb2_set_version(s, SMB2_VERSION_ANY);
+    smb2_set_version(s, smb2Only ? SMB2_VERSION_ANY2 : SMB2_VERSION_ANY);
     smb2_set_user(s, user);
-    smb2_set_domain(s, domain);
     smb2_set_password(s, password);
-    if (smb2_connect_share(s, a->host, a->share, user) < 0) {
+    smb2_set_domain(s, domain);
+    int code = smb2_connect_share(s, a->host, a->share, user);
+    report->code = code;
+    report->dialect = smb2_get_dialect(s);
+    if (code < 0) {
+        report->status = (uint32_t)smb2_get_nterror(s);
+        report->reason = classify(code, report->status);
         smb2_destroy_context(s);
         return NULL;
     }
+    report->reason = IPConnected;
     return s;
 }
 

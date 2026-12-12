@@ -1,7 +1,7 @@
 Package: io.github.gagarinbefree.iplay3
 Name: iPlay3
 Architecture: iphoneos-arm
-Version: 0.3.0-1
+Version: 0.3.1-1
 Depends: firmware (>= 9.0)
 Maintainer: iPlay3 project
 Section: Multimedia

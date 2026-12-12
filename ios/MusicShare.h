@@ -4,16 +4,27 @@
 #include <stdint.h>
 
 struct smb2_context;
-typedef struct { char *host, *share, *path; } IPAddress;
+typedef struct { const char *host, *share, *path; } IPAddress;
 typedef struct { unsigned rate, bits, channels; } IPStreamInfo;
 typedef enum { IPReadable, IPReadFailed, IPInvalid, IPMultichannel } IPFileStatus;
+typedef enum {
+    IPConnected, IPLoginRejected, IPShareMissing, IPForbidden, IPUnreachable, IPProtocol, IPUnknown
+} IPConnectionReason;
+/** Safe diagnostic fields. The library error string may contain private details. */
+typedef struct {
+    int code;
+    uint32_t status;
+    uint16_t dialect;
+    IPConnectionReason reason;
+} IPConnection;
 typedef void (*IPVisitor)(void *, const char *, bool, uint64_t);
 
 /** Split a mutable UTF-8 address in place. Output fields borrow its storage. */
 bool IPParse(char *text, IPAddress *address);
-/** Open one session. Run all operations on the same background queue. */
+/** Open one session and fill report. Never retry authentication. Run on a serial worker. */
 struct smb2_context *IPConnect(const IPAddress *address, const char *user,
-                               const char *domain, const char *password);
+                               const char *domain, const char *password,
+                               bool smb2Only, IPConnection *report);
 /** Enumerate only subdirectories and FLAC files. Copy names before returning from visit. */
 bool IPList(struct smb2_context *context, const char *path, IPVisitor visit, void *data);
 /** Inspect the first native FLAC metadata block with bounded read-only requests. */
