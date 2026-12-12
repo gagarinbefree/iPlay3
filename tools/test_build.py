@@ -13,6 +13,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class BundleTests(unittest.TestCase):
+    def test_armv7_linker_metadata_includes_optimized_string_operations(self):
+        # Apple clang folds strchr on a literal in IPParse into a call to memchr.
+        script = (ROOT / "ios/build.sh").read_text()
+        exports = next(line for line in script.splitlines() if "symbols: [" in line)
+        for symbol in ("_memchr", "_memcmp", "_memcpy", "_memmove", "_memset",
+                       "_strchr", "_strcmp", "_strncmp"):
+            self.assertIn(symbol, exports.replace(",", " ").split())
+
     def test_ipad_identity_and_deployment(self):
         info = plistlib.loads((ROOT / "ios/Info.plist").read_bytes())
         self.assertEqual(info["CFBundleIdentifier"], "io.github.gagarinbefree.iplay3")
