@@ -6,7 +6,7 @@ out=${2:?output directory}
 mkdir -p "$out"
 stage=$(mktemp -d "$out/build.XXXXXX")
 app="$stage/Payload/iPlay3.app"
-mkdir -p "$app" "$stage/debian/Applications" "$stage/debian/DEBIAN"
+mkdir -p "$app"
 cp ios/Info.plist "$app/"
 build=${GITHUB_RUN_NUMBER:-1}
 attempt=${GITHUB_RUN_ATTEMPT:-1}
@@ -25,7 +25,7 @@ codesign --force --sign - --timestamp=none --digest-algorithm=sha1 "$app"
 codesign --verify "$app"
 (cd "$stage" && /usr/bin/zip -qry iPlay3-armv7.ipa Payload)
 cp "$stage/iPlay3-armv7.ipa" "$out/"
-cp -R "$app" "$stage/debian/Applications/"
-sed "s/^Version: .*/Version: 0.1.0-$build.$attempt/" ios/control > "$stage/debian/DEBIAN/control"
-dpkg-deb --root-owner-group -Zgzip --build "$stage/debian" "$out/iPlay3-armv7.deb"
+
+sed "s/^Version: .*/Version: 0.1.0-$build.$attempt/" ios/control > "$stage/control"
+python3 tools/pack.py "$app" "$stage/control" "$out/iPlay3-armv7.deb"
 python3 tools/verify.py "$out"

@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tarfile
 
-from usb import Device
+
 
 PACKAGE = "io.github.gagarinbefree.iplay3"
 ARTIFACT = "iPlay3-armv7"
@@ -92,6 +92,7 @@ def deploy(device, deb):
 
 
 if __name__ == "__main__":
+    from usb import Device
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("deb", type=Path)
     parser.add_argument("--suite", type=Path, default=Path("D:/windows/libimobile-suite-latest_w64"))

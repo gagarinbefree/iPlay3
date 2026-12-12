@@ -20,6 +20,7 @@ jobs:
       - name: Test package validation, stereo PCM and check ordering
         run: |
           python3 -B -m unittest discover -s tools -p test_build.py -v
+          python3 -B -m unittest discover -s tools -p test_pack.py -v
           python3 -B -m unittest discover -s tools -p test_check.py -v
           python3 -B -m unittest discover -s tools/ipad -v
       - name: Fetch pinned ARMv7 SDK
@@ -30,8 +31,6 @@ jobs:
           path: sdk-source
           sparse-checkout: iPhoneOS10.3.sdk
           persist-credentials: false
-      - name: Install Debian archiver
-        run: command -v dpkg-deb || brew install dpkg
       - name: Compile, sign and verify both packages
         run: bash ios/build.sh "$PWD/sdk-source/iPhoneOS10.3.sdk" "$RUNNER_TEMP/iplay3"
       - uses: actions/upload-artifact@v4
