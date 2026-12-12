@@ -35,6 +35,18 @@ class InferIntegration(unittest.TestCase):
                     else:
                         self.assertEqual(issues, [])
 
+    def test_ios_frameworks(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            src = Path(scratch, "Route.m")
+            src.write_text("#import <UIKit/UIKit.h>\n#import <AVFoundation/AVFoundation.h>\n"
+                           "#if !defined(__arm__) || __IPHONE_OS_VERSION_MIN_REQUIRED != 90000\n"
+                           "#error wrong target\n#endif\n"
+                           "double currentRate(void) {return [[AVAudioSession sharedInstance] sampleRate];}\n")
+            result = subprocess.run([sys.executable, str(INFER), "--ios", src.name], cwd=scratch,
+                                    capture_output=True, timeout=90)
+            self.assertEqual(result.returncode, 0, result.stderr[:1400])
+            self.assertEqual(json.loads((src.parent / "infer-out/report.json").read_bytes()), [])
+
     def test_compile_failure(self):
         with tempfile.TemporaryDirectory() as scratch:
             src = Path(scratch, "bad.c")

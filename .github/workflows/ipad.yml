@@ -1,0 +1,43 @@
+name: iPlay3 for iPad 3
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['ios/**', 'tools/**', '.github/workflows/ipad.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test package validation, stereo PCM and check ordering
+        run: |
+          python3 -B -m unittest discover -s tools -p test_build.py -v
+          python3 -B -m unittest discover -s tools -p test_check.py -v
+          python3 -B -m unittest discover -s tools/ipad -v
+      - name: Fetch pinned ARMv7 SDK
+        uses: actions/checkout@v4
+        with:
+          repository: xybp888/iOS-SDKs
+          ref: 4a48e5409f8ea6ac422c44d91b86fa0f8ae010ff
+          path: sdk-source
+          sparse-checkout: iPhoneOS10.3.sdk
+          persist-credentials: false
+      - name: Install Debian archiver
+        run: command -v dpkg-deb || brew install dpkg
+      - name: Compile, sign and verify both packages
+        run: bash ios/build.sh "$PWD/sdk-source/iPhoneOS10.3.sdk" "$RUNNER_TEMP/iplay3"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iPlay3-armv7
+          path: |
+            ${{ runner.temp }}/iplay3/iPlay3-armv7.deb
+            ${{ runner.temp }}/iplay3/iPlay3-armv7.ipa
+          if-no-files-found: error

@@ -38,7 +38,7 @@ def verify(root):
         return
     launcher = os.environ.get("IPLAY3_INFER", r"D:\windows\Infer\infer.py")
     print("Infer: project sources", flush=True)
-    run(launcher, "-I", "ios", *files)
+    run(launcher, "--ios", "-I", "ios", *files)
 
 
 def push_tips(lines):

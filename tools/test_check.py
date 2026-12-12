@@ -46,6 +46,7 @@ class LocalChecks(unittest.TestCase):
                     tests, probe, scan = run.call_args_list[offset:offset+3]
                     self.assertIn("test_example.py", str(tests.args))
                     self.assertIn("test_infer.py", str(probe.args))
+                    self.assertIn("--ios", scan.args[0])
                     for file in ("ios/Buffer.c", "ios/Buffer.h", "ios/Play.m"):
                         self.assertIn(file, scan.args[0])
                     self.assertTrue(all(c.kwargs["check"] for c in (tests, probe, scan)))
