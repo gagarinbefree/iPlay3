@@ -87,7 +87,16 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
     _password = [self field:@"Пароль" hint:@"Не сохраняется" y:265];
     _password.secureTextEntry = YES;
     _password.returnKeyType = UIReturnKeyGo;
-    _address.text = [NSUserDefaults.standardUserDefaults stringForKey:@"iPlay3.smb.address"];
+    // A local USB preset can prefill the form. It never initiates authentication.
+    NSString *file = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/iplay3-smb.plist"];
+    NSDictionary *preset = [NSDictionary dictionaryWithContentsOfFile:file];
+    NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"iPlay3.smb.address"];
+    NSString *endpoint = [preset[@"address"] isKindOfClass:NSString.class] ? preset[@"address"] : nil;
+    _address.text = saved.length ? saved : endpoint;
+    if (endpoint.length && [_address.text isEqual:endpoint] && [preset[@"login"] isKindOfClass:NSString.class]) {
+        _login.text = preset[@"login"];
+        [_address addTarget:self action:@selector(clearPresetLogin) forControlEvents:UIControlEventEditingChanged];
+    }
     _connect = [self button:@"Подключиться" frame:CGRectMake(40, 354, 326, 50) action:@selector(connect)];
     [_connect setTitleColor:tint(0x171b20) forState:UIControlStateNormal];
     _status = [self label:@"Введите адрес и нажмите «Подключиться»." frame:CGRectMake(40, 419, 326, 91)
@@ -114,6 +123,11 @@ static void collect(void *data, const char *name, bool directory, uint64_t size)
     _detail = [self label:@"" frame:CGRectMake(414, 682, 568, 55) size:17 color:0xffbd62];
     _detail.numberOfLines = 2;
     [self setBusy:NO];
+}
+
+- (void)clearPresetLogin {
+    _login.text = _password.text = @"";
+    [_address removeTarget:self action:@selector(clearPresetLogin) forControlEvents:UIControlEventEditingChanged];
 }
 
 - (void)setBusy:(BOOL)busy {
