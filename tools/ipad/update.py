@@ -84,9 +84,13 @@ def installed(device, expected):
     """
     if not all(device.read("/" + name) == data for name, data in expected.items()):
         return False
+    # Files may have been unpacked while dpkg is still configuring this build.
+    info = plistlib.loads(expected[APP + "Info.plist"])
+    version = f"{info['CFBundleShortVersionString']}-{info['CFBundleVersion']}"
+    required = {b"Package: " + PACKAGE.encode(), b"Status: install ok installed",
+                b"Version: " + version.encode()}
     status = device.read("/var/lib/dpkg/status") or b""
-    return any((b"Package: " + PACKAGE.encode()) in block.splitlines()
-               and b"Status: install ok installed" in block.splitlines() for block in status.split(b"\n\n"))
+    return any(required.issubset(block.splitlines()) for block in status.split(b"\n\n"))
 
 
 def deploy(device, deb):
